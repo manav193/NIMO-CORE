@@ -3,6 +3,7 @@ import { createOpenRouterProvider, VERIFIED_FREE_CHAT_MODELS } from './services/
 import { ARCADE_OS_PROJECTS_SOURCE } from './knowledge/sources/arcade-os-projects.js';
 import { PROMPT_AII_SOURCE } from './knowledge/sources/prompt-aii.js';
 import { createGenericProjectAdapter } from './adapters/generic-project-adapter.js';
+import { createTranscriptionService } from './services/transcription.js';
 import { EVENT_TYPES, createLearningEvent, extractSafeInputMetadata } from './learning/events.js';
 import { OUTCOMES } from './learning/outcomes.js';
 import { createMongoLearningStore } from './learning/mongodb-store.js';
@@ -351,7 +352,9 @@ export async function handleWorkerRequest(request, env = {}, ctx = {}, options =
         endpoints: {
           health: '/api/health',
           chat: '/api/nimo/chat',
-          chat_alias: '/v1/chat'
+          chat_alias: '/v1/chat',
+          transcribe: '/api/nimo/transcribe',
+          transcribe_alias: '/v1/transcribe'
         }
       }, 200, corsHeaders);
     }
@@ -607,6 +610,94 @@ export async function handleWorkerRequest(request, env = {}, ctx = {}, options =
       recommendations: response.recommendations || [],
       context: response.context
     }, 200, corsHeaders);
+  }
+
+  // POST /api/nimo/transcribe or POST /v1/transcribe
+  if (pathname === '/api/nimo/transcribe' || pathname === '/v1/transcribe') {
+    if (request.method !== 'POST') {
+      return jsonResponse({ success: false, error: 'Method Not Allowed' }, 405, corsHeaders);
+    }
+
+    const MAX_AUDIO_LIMIT = 25 * 1024 * 1024; // 25 MB
+    const contentLength = request.headers.get('content-length');
+    if (contentLength && Number(contentLength) > MAX_AUDIO_LIMIT) {
+      return jsonResponse({ success: false, error: 'Payload Too Large. Audio exceeds 25 MB limit.' }, 413, corsHeaders);
+    }
+
+    const contentType = (request.headers.get('content-type') || '').toLowerCase();
+    let audioBuffer;
+    let mimeType = 'audio/wav';
+    let filename = 'audio.wav';
+    let language = null;
+    let prompt = null;
+
+    try {
+      if (contentType.includes('multipart/form-data')) {
+        const formData = await request.formData();
+        const file = formData.get('file') || formData.get('audio');
+        if (!file || typeof file === 'string') {
+          return jsonResponse({ success: false, error: 'Missing audio "file" in form data' }, 400, corsHeaders);
+        }
+        audioBuffer = new Uint8Array(await file.arrayBuffer());
+        mimeType = file.type || 'audio/wav';
+        filename = file.name || 'audio.wav';
+        language = formData.get('language') || null;
+        prompt = formData.get('prompt') || null;
+      } else if (contentType.includes('application/json')) {
+        let parsed;
+        try {
+          parsed = await request.json();
+        } catch {
+          return jsonResponse({ success: false, error: 'Invalid JSON payload' }, 400, corsHeaders);
+        }
+        if (!parsed?.audio) {
+          return jsonResponse({ success: false, error: 'Missing "audio" base64 property in JSON payload' }, 400, corsHeaders);
+        }
+        const binaryString = atob(parsed.audio);
+        audioBuffer = new Uint8Array(binaryString.length);
+        for (let i = 0; i < binaryString.length; i++) {
+          audioBuffer[i] = binaryString.charCodeAt(i);
+        }
+        mimeType = parsed.mimeType || (parsed.format ? `audio/${parsed.format}` : 'audio/wav');
+        filename = parsed.filename || `audio.${parsed.format || 'wav'}`;
+        language = parsed.language || null;
+        prompt = parsed.prompt || null;
+      } else {
+        audioBuffer = new Uint8Array(await request.arrayBuffer());
+        mimeType = contentType || 'audio/wav';
+      }
+
+      const openRouterApiKey = (typeof env.OPENROUTER_API_KEY === 'string' && env.OPENROUTER_API_KEY.trim()) || null;
+      const whisperApiUrl = (typeof env.WHISPER_API_URL === 'string' && env.WHISPER_API_URL.trim()) || null;
+      const whisperApiKey = (typeof env.WHISPER_API_KEY === 'string' && env.WHISPER_API_KEY.trim()) || null;
+      const audioModel = env.OPENROUTER_AUDIO_MODEL || 'google/gemini-2.5-flash';
+
+      const transcription = options.transcriptionService || createTranscriptionService({
+        openRouterApiKey,
+        whisperApiUrl,
+        whisperApiKey,
+        audioModel,
+        fetchFn: options.fetch || globalThis.fetch
+      });
+
+      const result = await transcription.transcribe({
+        buffer: audioBuffer,
+        mimeType,
+        filename,
+        language,
+        prompt,
+        requestId
+      });
+
+      return jsonResponse(result, 200, corsHeaders);
+    } catch (err) {
+      const status = err.status || 500;
+      return jsonResponse({
+        success: false,
+        error: err.message,
+        code: err.code || 'TRANSCRIPTION_ERROR'
+      }, status, corsHeaders);
+    }
   }
 
   // 404 Not Found for any other path

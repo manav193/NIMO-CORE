@@ -1,4 +1,5 @@
 import http from 'node:http';
+import fs from 'node:fs';
 import { createNimoEngine } from '../core/nimo-engine.js';
 import { createOpenRouterProvider } from '../services/openrouter.js';
 import { createInMemoryLearningStore } from '../learning/store.js';
@@ -6,6 +7,17 @@ import { createPromptAiiLearningEvent } from '../learning/prompt-aii-events.js';
 import { ARCADE_OS_PROJECTS_SOURCE } from '../knowledge/sources/arcade-os-projects.js';
 import { PROMPT_AII_SOURCE } from '../knowledge/sources/prompt-aii.js';
 import { createGenericProjectAdapter } from '../adapters/generic-project-adapter.js';
+import { createTranscriptionService } from '../services/transcription.js';
+
+if (typeof process.loadEnvFile === 'function') {
+  try {
+    if (fs.existsSync('.env')) {
+      process.loadEnvFile('.env');
+    }
+  } catch {
+    // Ignore environment file read errors
+  }
+}
 
 const DEFAULT_PORT = 8787;
 const MAX_BODY_SIZE = 64 * 1024; // 64 KB limit
@@ -203,7 +215,8 @@ export function createServer({
   engine = null,
   aiProvider = null,
   rateLimiter = null,
-  learningStore = null
+  learningStore = null,
+  transcriptionService = null
 } = {}) {
   const feedbackLearningStore = learningStore || createInMemoryLearningStore();
   const nimoEngine = engine || createNimoEngine({
@@ -217,6 +230,12 @@ export function createServer({
   const provider = aiProvider || createOpenRouterProvider();
   const limiter = rateLimiter || new RateLimiter();
   const allowedOrigins = getAllowedOrigins();
+  const transcription = transcriptionService || createTranscriptionService({
+    openRouterApiKey: process.env.OPENROUTER_API_KEY,
+    whisperApiUrl: process.env.WHISPER_API_URL,
+    whisperApiKey: process.env.WHISPER_API_KEY,
+    audioModel: process.env.OPENROUTER_AUDIO_MODEL || 'google/gemini-2.5-flash'
+  });
 
   const server = http.createServer(async (req, res) => {
     const origin = req.headers['origin'];
@@ -285,7 +304,9 @@ export function createServer({
           endpoints: {
             health: '/api/health',
             chat: '/api/nimo/chat',
-            chat_alias: '/v1/chat'
+            chat_alias: '/v1/chat',
+            transcribe: '/api/nimo/transcribe',
+            transcribe_alias: '/v1/transcribe'
           }
         }));
         return;
@@ -509,6 +530,107 @@ export function createServer({
           recommendations: response.recommendations || [],
           context: response.context
         }));
+      });
+      return;
+    }
+
+    // POST /api/nimo/transcribe or POST /v1/transcribe
+    if (pathname === '/api/nimo/transcribe' || pathname === '/v1/transcribe') {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Method Not Allowed' }));
+        return;
+      }
+
+      const MAX_AUDIO_LIMIT = 25 * 1024 * 1024; // 25 MB
+      const chunks = [];
+      let bytesRead = 0;
+      let bodyTooLarge = false;
+
+      req.on('data', chunk => {
+        bytesRead += chunk.length;
+        if (bytesRead > MAX_AUDIO_LIMIT) {
+          bodyTooLarge = true;
+          req.pause();
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: 'Payload Too Large. Audio file exceeds 25 MB limit.' }));
+          return;
+        }
+        chunks.push(chunk);
+      });
+
+      req.on('end', async () => {
+        if (bodyTooLarge) return;
+
+        const rawBuffer = Buffer.concat(chunks);
+        const contentType = req.headers['content-type'] || '';
+
+        let audioBuffer = rawBuffer;
+        let mimeType = contentType.split(';')[0].trim().toLowerCase();
+        let filename = 'audio.wav';
+        let language = null;
+        let prompt = null;
+
+        try {
+          if (contentType.includes('multipart/form-data')) {
+            const webReq = new Request(url, {
+              method: 'POST',
+              headers: req.headers,
+              body: rawBuffer
+            });
+            const formData = await webReq.formData();
+            const file = formData.get('file') || formData.get('audio');
+            if (!file || typeof file === 'string') {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: false, error: 'Missing audio "file" in form data' }));
+              return;
+            }
+            audioBuffer = Buffer.from(await file.arrayBuffer());
+            mimeType = file.type || 'audio/wav';
+            filename = file.name || 'audio.wav';
+            language = formData.get('language') || null;
+            prompt = formData.get('prompt') || null;
+          } else if (contentType.includes('application/json')) {
+            let parsed;
+            try {
+              parsed = JSON.parse(rawBuffer.toString('utf8'));
+            } catch {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: false, error: 'Invalid JSON payload' }));
+              return;
+            }
+            if (!parsed?.audio) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: false, error: 'Missing "audio" base64 property in JSON payload' }));
+              return;
+            }
+            audioBuffer = Buffer.from(parsed.audio, 'base64');
+            mimeType = parsed.mimeType || (parsed.format ? `audio/${parsed.format}` : 'audio/wav');
+            filename = parsed.filename || `audio.${parsed.format || 'wav'}`;
+            language = parsed.language || null;
+            prompt = parsed.prompt || null;
+          }
+
+          const result = await transcription.transcribe({
+            buffer: audioBuffer,
+            mimeType,
+            filename,
+            language,
+            prompt,
+            requestId
+          });
+
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          const status = err.status || 500;
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            success: false,
+            error: err.message,
+            code: err.code || 'TRANSCRIPTION_ERROR'
+          }));
+        }
       });
       return;
     }

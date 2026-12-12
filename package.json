@@ -16,6 +16,7 @@
     "./federation/events": "./src/federation/project-events.js",
     "./adaptive/schema": "./src/adaptive/session-context.js",
     "./services/openrouter": "./src/services/openrouter.js",
+    "./services/transcription": "./src/services/transcription.js",
     "./services/reverse-prompt": "./src/services/reverse-prompt.js",
     "./server": "./src/server/server.js",
     "./server/gateway": "./src/server/gateway.js",

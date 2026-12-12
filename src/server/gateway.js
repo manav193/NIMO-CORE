@@ -1,6 +1,19 @@
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startServer } from './server.js';
 import { handleReversePrompt } from './reverse-prompt-handler.js';
+
+if (typeof process.loadEnvFile === 'function') {
+  try {
+    if (fs.existsSync('.env')) {
+      process.loadEnvFile('.env');
+    }
+  } catch {
+    // Ignore environment file read errors
+  }
+}
 
 const PORT = Number(process.env.PORT || 8787);
 const INTERNAL_PORT = PORT + 1;
@@ -78,4 +91,15 @@ export function startGateway(port = PORT) {
   return gateway;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) startGateway();
+function isDirectExecution() {
+  if (!process.argv[1]) return false;
+  try {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return process.argv[1].endsWith('gateway.js');
+  }
+}
+
+if (isDirectExecution()) {
+  startGateway();
+}
