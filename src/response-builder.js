@@ -66,6 +66,24 @@ export function buildResponse(route, { language = 'en', registry, context = {}, 
     })).filter(result => result.score > 0).sort((a, b) => b.score - a.score).slice(0, 3).map(result => result.item);
     return { ...base, text: recommendations.length ? `Recommended: ${recommendations.map(item => item.name).join(', ')}.` : copy.unknown, recommendations };
   }
+  if (route.id === 'list_projects') {
+    const items = route.category && typeof registry?.findByCategory === 'function'
+      ? registry.findByCategory(route.category)
+      : (typeof registry?.list === 'function' ? registry.list() : []);
+    if (!items.length) {
+      const emptyText = language === 'hi'
+        ? (route.category ? `अभी कोई पंजीकृत ${route.category} प्रोजेक्ट उपलब्ध नहीं हैं।` : 'अभी कोई पंजीकृत प्रोजेक्ट उपलब्ध नहीं हैं।')
+        : language === 'hinglish'
+          ? (route.category ? `Abhi koi registered ${route.category} projects available nahi hain.` : 'Abhi koi registered projects available nahi hain.')
+          : (route.category ? `No registered ${route.category} projects are currently available.` : 'No registered projects are currently available.');
+      return { ...base, text: emptyText, recommendations: [] };
+    }
+    const names = items.map(item => item.name).join(', ');
+    const text = language === 'hi'
+      ? (route.category ? `उपलब्ध ${route.category} प्रोजेक्ट (${items.length}): ${names}।` : `उपलब्ध प्रोजेक्ट (${items.length}): ${names}।`)
+      : (route.category ? `Available ${route.category} projects (${items.length}): ${names}.` : `Available projects (${items.length}): ${names}.`);
+    return { ...base, text, recommendations: items };
+  }
   if (route.id === 'current_context') {
     const location = context.currentPage || context.currentSection;
     return { ...base, text: `${copy.current}: ${location}.` };

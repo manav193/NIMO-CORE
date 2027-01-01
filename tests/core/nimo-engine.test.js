@@ -97,3 +97,54 @@ test('prepares Arcade events without executing them', () => {
   assert.deepEqual(response.actions[0], { type: 'arcade-event', target: null, label: 'Run repair', event: 'repair-tool' });
   assert.equal(response.executed, false);
 });
+
+test('lists all registered projects and tools deterministically', () => {
+  const response = createEngine().respond('List all projects');
+  assert.equal(response.intent, 'list_projects');
+  assert.equal(response.language, 'en');
+  assert.equal(response.recommendations.length, 6);
+  assert.match(response.text, /Available projects \(6\):/);
+  assert.match(response.text, /SHIFT-ZERO/);
+  assert.match(response.text, /Compress Image/);
+  assert.equal(response.executed, false);
+});
+
+test('filters listed projects and tools by requested category', () => {
+  const imageResponse = createEngine().respond('Show all image tools');
+  assert.equal(imageResponse.intent, 'list_projects');
+  assert.deepEqual(imageResponse.recommendations.map(item => item.id).sort(), ['compress-image', 'resize-image']);
+  assert.match(imageResponse.text, /Available image projects \(2\):/);
+
+  const gameResponse = createEngine().respond('List game projects');
+  assert.equal(gameResponse.intent, 'list_projects');
+  assert.deepEqual(gameResponse.recommendations.map(item => item.id), ['shift-zero']);
+  assert.match(gameResponse.text, /Available game projects \(1\): SHIFT-ZERO\./);
+});
+
+test('lists projects in Hinglish and Hindi', () => {
+  const hinglish = createEngine().respond('Sab projects dikhao');
+  assert.equal(hinglish.intent, 'list_projects');
+  assert.equal(hinglish.language, 'hinglish');
+  assert.equal(hinglish.recommendations.length, 6);
+
+  const hindi = createEngine().respond('सभी प्रोजेक्ट दिखाओ');
+  assert.equal(hindi.intent, 'list_projects');
+  assert.equal(hindi.language, 'hi');
+  assert.equal(hindi.recommendations.length, 6);
+  assert.match(hindi.text, /उपलब्ध प्रोजेक्ट \(6\):/);
+});
+
+test('handles empty registry gracefully for list_projects', () => {
+  const emptyEngine = createNimoEngine();
+  const en = emptyEngine.respond('What projects do you know?');
+  assert.equal(en.intent, 'list_projects');
+  assert.deepEqual(en.recommendations, []);
+  assert.match(en.text, /No registered projects/i);
+
+  const hi = emptyEngine.respond('सभी प्रोजेक्ट दिखाओ');
+  assert.equal(hi.intent, 'list_projects');
+  assert.equal(hi.language, 'hi');
+  assert.deepEqual(hi.recommendations, []);
+  assert.match(hi.text, /उपलब्ध नहीं/);
+});
+
