@@ -111,9 +111,23 @@ Content-Type: application/json
 
 ---
 
+## Tech Stack
+
+- **Runtime**: Node.js (`>=18`, Pure ESM) & Cloudflare Workers (`wrangler.jsonc`)
+- **Database / Learning Store**: MongoDB (`mongodb` driver) with in-memory fallback
+- **AI Fallback (Optional)**: OpenRouter API client (`src/services/openrouter.js`)
+- **Testing & Quality**: Native `node --test` runner, custom zero-dependency syntax linter (`scripts/lint.mjs`), and local HTTP smoke tests (`scripts/smoke-test.mjs`)
+
+---
+
 ## Local Development & Setup
 
-### 1. Environment Configuration
+### 1. Install Dependencies
+```bash
+npm install
+```
+
+### 2. Environment Configuration
 Copy `.env.example` to `.env`:
 ```bash
 cp .env.example .env
@@ -128,10 +142,19 @@ Configuration parameters:
 
 For Cloudflare / Wrangler local development, `.dev.vars.example` is also provided.
 
-### 2. Running Locally
+### 3. Running Locally
 ```bash
 # Start local API server on http://localhost:8787
 npm run dev
+```
+
+### 4. Programmatic Usage
+```js
+import { NimoEngine } from '@nimo/core';
+
+const engine = new NimoEngine();
+const result = engine.respond('Who are you?');
+console.log(result.reply);
 ```
 
 ---
