@@ -48,6 +48,21 @@ test('Server API suite', async t => {
     assert.equal(data.model, 'identity');
   });
 
+  await t.test('POST /api/nimo/chat lists registered projects deterministically', async () => {
+    const res = await fetch(`${BASE}/api/nimo/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'List all projects' })
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.success, true);
+    assert.equal(data.source, 'core');
+    assert.equal(data.model, 'list_projects');
+    assert.ok(Array.isArray(data.recommendations) && data.recommendations.length > 0);
+    assert.match(data.reply, /Available projects/);
+  });
+
   await t.test('POST /api/nimo/chat rejects malformed JSON with 400', async () => {
     const res = await fetch(`${BASE}/api/nimo/chat`, {
       method: 'POST',
